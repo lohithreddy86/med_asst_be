@@ -1,0 +1,504 @@
+openapi: 3.1.0
+info:
+  title: Medical Document OCR Backend API
+  description: |
+    Backend API for medical document OCR and summarization.
+    Enables PDF upload, region-based text extraction, and AI-powered summarization.
+  version: 1.0.0
+  contact:
+    name: Medical Assistant Team
+
+servers:
+  - url: http://localhost:8000
+    description: Development server
+  - url: https://api.example.com
+    description: Production server
+
+tags:
+  - name: Documents
+    description: PDF document upload and management
+  - name: OCR
+    description: Text extraction from PDF regions
+  - name: Summarization
+    description: AI-powered text summarization
+  - name: Health
+    description: Service health and monitoring
+
+paths:
+  /api/upload-pdf:
+    post:
+      tags:
+        - Documents
+      summary: Upload a PDF document
+      description: |
+        Upload a PDF file for subsequent OCR operations.
+        Files are stored temporarily with a configurable TTL (default: 1 hour).
+      operationId: uploadPdf
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF file to upload (max 10MB)
+      responses:
+        '200':
+          description: PDF uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+              example:
+                pdf_id: "550e8400-e29b-41d4-a716-446655440000"
+                filename: "patient_records.pdf"
+                size: 2456789
+                page_count: 15
+                message: "PDF uploaded successfully"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                no_file:
+                  value:
+                    error: "No file provided"
+                invalid_type:
+                  value:
+                    error: "Invalid file type. Only PDF files are accepted."
+                too_large:
+                  value:
+                    error: "File exceeds 10 MB limit"
+                unsafe:
+                  value:
+                    error: "File contains potentially unsafe content"
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/snip-crop:
+    post:
+      tags:
+        - OCR
+      summary: Extract text from PDF region
+      description: |
+        Perform OCR on a specific rectangular region of a PDF page.
+        Coordinates are normalized (0-1 range) with origin at bottom-left (PDF standard).
+      operationId: snipCrop
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SnipRequest'
+            example:
+              pdf_id: "550e8400-e29b-41d4-a716-446655440000"
+              page: 1
+              rect:
+                x: 0.222
+                y: 0.708
+                width: 0.111
+                height: 0.042
+      responses:
+        '200':
+          description: Text extracted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnipResponse'
+              example:
+                id: "123e4567-e89b-12d3-a456-426614174000"
+                text: "Patient Name: John Doe\nDate of Birth: 01/15/1980\nDiagnosis: Type 2 Diabetes"
+                image_id: "img_001"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing_pdf_id:
+                  value:
+                    error: "Missing required field: pdf_id"
+                invalid_rect:
+                  value:
+                    error: "Invalid rect format. Expected {x, y, width, height} with numeric values"
+                invalid_page:
+                  value:
+                    error: "Invalid page number. Must be between 1 and 15"
+        '404':
+          description: PDF not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: "PDF not found"
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: OCR processing failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/summarize:
+    post:
+      tags:
+        - Summarization
+      summary: Summarize extracted texts
+      description: |
+        Generate an AI-powered summary from multiple text strings.
+        Summary length adapts based on input length.
+      operationId: summarize
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummarizeRequest'
+            example:
+              texts:
+                - "Patient Name: John Doe\nDate of Birth: 01/15/1980"
+                - "Diagnosis: Type 2 Diabetes\nMedications: Metformin 500mg"
+                - "Blood Pressure: 120/80 mmHg\nHeart Rate: 72 bpm"
+      responses:
+        '200':
+          description: Summary generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummarizeResponse'
+              example:
+                summary: "Patient John Doe (DOB: 01/15/1980) presents with Type 2 Diabetes, currently managed with Metformin 500mg. Vital signs within normal limits: BP 120/80 mmHg, HR 72 bpm."
+                timestamp: "2025-11-30T12:00:00.000Z"
+                model_version: "gpt-oss-120b"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing_texts:
+                  value:
+                    error: "Missing required field: texts (must be an array)"
+                empty_array:
+                  value:
+                    error: "texts array cannot be empty"
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Summarization service unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: "Summarization service temporarily unavailable"
+
+  /api/health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Verify API service status and model availability
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: "healthy"
+                timestamp: "2025-11-30T12:00:00.000Z"
+                version: "1.0.0"
+                model_loaded: true
+                gpu_available: true
+                gpu_memory_used: "15.2GB"
+                gpu_memory_total: "49.1GB"
+
+  /api/pdf/{pdfId}:
+    get:
+      tags:
+        - Documents
+      summary: Get PDF metadata
+      description: Retrieve metadata for an uploaded PDF document
+      operationId: getPdfInfo
+      parameters:
+        - name: pdfId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: PDF document identifier
+      responses:
+        '200':
+          description: PDF metadata retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PdfInfoResponse'
+              example:
+                pdf_id: "550e8400-e29b-41d4-a716-446655440000"
+                filename: "patient_records.pdf"
+                size: 2456789
+                page_count: 15
+                uploaded_at: "2025-11-30T12:00:00.000Z"
+        '404':
+          description: PDF not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags:
+        - Documents
+      summary: Delete PDF
+      description: Delete an uploaded PDF document
+      operationId: deletePdf
+      parameters:
+        - name: pdfId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: PDF document identifier
+      responses:
+        '200':
+          description: PDF deleted successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+              example:
+                message: "PDF deleted successfully"
+        '404':
+          description: PDF not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    UploadResponse:
+      type: object
+      required:
+        - pdf_id
+        - filename
+        - size
+        - page_count
+        - message
+      properties:
+        pdf_id:
+          type: string
+          format: uuid
+          description: Unique identifier for the uploaded PDF
+        filename:
+          type: string
+          description: Original filename
+        size:
+          type: integer
+          description: File size in bytes
+        page_count:
+          type: integer
+          description: Number of pages in the PDF
+        message:
+          type: string
+          description: Success message
+
+    NormalizedRect:
+      type: object
+      required:
+        - x
+        - y
+        - width
+        - height
+      properties:
+        x:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Left edge (0-1)
+        y:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Bottom edge (0-1, PDF coords)
+        width:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Width (0-1)
+        height:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Height (0-1)
+
+    SnipRequest:
+      type: object
+      required:
+        - pdf_id
+        - page
+        - rect
+      properties:
+        pdf_id:
+          type: string
+          format: uuid
+          description: PDF document identifier
+        page:
+          type: integer
+          minimum: 1
+          description: Page number (1-indexed)
+        rect:
+          $ref: '#/components/schemas/NormalizedRect'
+
+    SnipResponse:
+      type: object
+      required:
+        - id
+        - text
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique identifier for this OCR result
+        text:
+          type: string
+          description: Extracted text (may be empty)
+        image_id:
+          type: string
+          description: Optional reference to cropped image
+
+    SummarizeRequest:
+      type: object
+      required:
+        - texts
+      properties:
+        texts:
+          type: array
+          items:
+            type: string
+          minItems: 1
+          description: Array of text strings to summarize
+
+    SummarizeResponse:
+      type: object
+      required:
+        - summary
+        - timestamp
+        - model_version
+      properties:
+        summary:
+          type: string
+          description: Generated summary
+        timestamp:
+          type: string
+          format: date-time
+          description: When the summary was generated
+        model_version:
+          type: string
+          description: AI model identifier
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - timestamp
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded]
+          description: Overall service status
+        timestamp:
+          type: string
+          format: date-time
+          description: When health check was performed
+        version:
+          type: string
+          description: API version
+        model_loaded:
+          type: boolean
+          description: Whether OCR model is ready
+        gpu_available:
+          type: boolean
+          description: Whether GPU is accessible
+        gpu_memory_used:
+          type: string
+          description: GPU memory usage
+        gpu_memory_total:
+          type: string
+          description: Total GPU memory
+        ollama_available:
+          type: boolean
+          description: Whether Ollama summarization service is reachable
+
+    PdfInfoResponse:
+      type: object
+      required:
+        - pdf_id
+        - filename
+        - size
+        - page_count
+        - uploaded_at
+      properties:
+        pdf_id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        size:
+          type: integer
+        page_count:
+          type: integer
+        uploaded_at:
+          type: string
+          format: date-time
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Human-readable error message
